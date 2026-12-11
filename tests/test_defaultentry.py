@@ -332,3 +332,38 @@ def test_taking_the_sign_in_from_somebody_else_keeps_theirs_aside(host):
     assert len(kept) == 1 and str(other) in kept[0].read_text()
     assert defaults["x-scheme-handler/affinity"] == "affinity-url-handler.desktop"
     assert any("moved" in n for n in notes)
+
+
+def test_once_the_router_is_set_up_its_routes_follow_the_prefix_list(host):
+    # A prefix added after the routes were written used to be refused as one
+    # "the manager does not manage" until it was next launched from the manager.
+    root, _ = host
+    work = make_prefix(root, "Work")
+    _register(root, "Work")
+    defaultentry.claim_sign_in("Work", work, query=lambda mime: "")
+    make_prefix(root, "Test")
+    _register(root, "Test")
+    assert [r["name"] for r in _routes()["prefixes"]] == ["Work", "Test"]
+    reg = registry.Registry()
+    reg.entries = [e for e in reg.entries if e["name"] != "Work"]
+    reg.save()
+    assert [r["name"] for r in _routes()["prefixes"]] == ["Test"]
+
+
+def test_without_the_router_saving_the_prefix_list_writes_no_routes(host):
+    make_prefix(host[0], "Work")
+    _register(host[0], "Work")
+    assert not (defaultentry.router_dir() / defaultentry.ROUTES).exists()
+
+
+def test_a_default_the_registry_does_not_list_stays_in_the_routes(host):
+    # An AppImage install that made itself the Default is not in the registry.
+    root, _ = host
+    solo = make_prefix(root, "Solo")
+    defaultentry.apply(defaultentry.plan("Solo", solo))
+    assert _routes()["default"] == str(solo)
+    make_prefix(root, "Work")
+    _register(root, "Work")
+    routes = _routes()
+    assert sorted(r["name"] for r in routes["prefixes"]) == ["Solo", "Work"]
+    assert routes["default"] == str(solo)

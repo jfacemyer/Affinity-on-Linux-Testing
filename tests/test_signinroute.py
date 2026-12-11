@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from affinity_manager import defaultentry, signinroute
 
-LINK = "affinity://signin?code=" + "x" * 40
+EXCHANGE = "feec31da-0f25-41aa-a515-68b35e404ae8"
+LINK = "affinity://canva/authorize?code=" + "x" * 40 + "&exchangeId=" + EXCHANGE
 TICKS = 100
 
 
@@ -31,9 +32,12 @@ def fake_proc(root: Path, procs: list[tuple[int, str, str, int]]) -> Path:
     return proc
 
 
-def route(root: Path, name: str, sign_in=True) -> dict:
+def route(root: Path, name: str, sign_in=True, facades=True) -> dict:
     path = root / name
     path.mkdir(exist_ok=True)
+    if facades:
+        (path / signinroute.FACADE).parent.mkdir(parents=True)
+        (path / signinroute.FACADE).write_bytes(b"MZ")
     return {"name": name, "path": str(path), "argv": ["wine", f"{name}.exe"],
             "env": {"WINEPREFIX": str(path)}, "sign_in": sign_in}
 
@@ -75,12 +79,62 @@ def test_affinity_in_a_prefix_the_manager_does_not_know_is_not_guessed_at(tmp_pa
     assert chosen is None and "Find prefixes" in why
 
 
-def test_with_affinity_running_nowhere_the_default_starts_with_the_link(tmp_path):
+def test_with_affinity_running_nowhere_nothing_is_started_even_with_a_default(tmp_path):
+    # A new Affinity would drop the link: it has no sign-in waiting.
     work, trial = route(tmp_path, "Work"), route(tmp_path, "Trial")
-    proc = fake_proc(tmp_path, [])
-    chosen, _ = signinroute.choose({"default": work["path"], "prefixes": [work, trial]},
-                                   signinroute.running_affinity(proc))
+    chosen, why = signinroute.choose({"default": work["path"], "prefixes": [work, trial]},
+                                     signinroute.running_affinity(fake_proc(tmp_path, [])), LINK)
+    assert chosen is None and "not running" in why and "sign in again" in why
+
+
+def waiting(prefix: dict, *ids: str, user="affinityonlinux") -> None:
+    marker = Path(prefix["path"]) / signinroute.PENDING.replace("*", user)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("".join(i + "\n" for i in ids))
+
+
+def test_the_affinity_that_recorded_this_sign_in_gets_it_though_it_started_first(tmp_path):
+    work, trial = route(tmp_path, "Work"), route(tmp_path, "Trial")
+    waiting(work, EXCHANGE.upper())
+    waiting(trial, "00000000-1111-2222-3333-444444444444")
+    proc = fake_proc(tmp_path, [(10, "Affinity.exe", work["path"], 50),
+                                (20, "Affinity.exe", trial["path"], 90)])
+    chosen, why = signinroute.choose({"default": None, "prefixes": [work, trial]},
+                                     signinroute.running_affinity(proc), LINK)
+    assert chosen is work and "asked" in why
+
+
+def test_an_affinity_waiting_for_another_sign_in_is_never_guessed(tmp_path):
+    # Trial says it waits for something else; Work's loader says nothing.
+    work, trial = route(tmp_path, "Work"), route(tmp_path, "Trial")
+    waiting(trial, "00000000-1111-2222-3333-444444444444")
+    proc = fake_proc(tmp_path, [(10, "Affinity.exe", work["path"], 50),
+                                (20, "Affinity.exe", trial["path"], 90)])
+    chosen, _ = signinroute.choose({"default": None, "prefixes": [work, trial]},
+                                   signinroute.running_affinity(proc), LINK)
     assert chosen is work
+
+
+def test_a_link_no_running_affinity_waits_for_is_not_handed(tmp_path):
+    trial = route(tmp_path, "Trial")
+    waiting(trial, "00000000-1111-2222-3333-444444444444")
+    proc = fake_proc(tmp_path, [(20, "Affinity.exe", trial["path"], 90)])
+    chosen, why = signinroute.choose({"default": None, "prefixes": [trial]},
+                                     signinroute.running_affinity(proc), LINK)
+    assert chosen is None and "earlier attempt" in why
+
+
+def test_a_prefix_without_the_winrt_facades_is_not_handed_the_link(tmp_path):
+    work = route(tmp_path, "Work", facades=False)
+    proc = fake_proc(tmp_path, [(10, "Affinity.exe", work["path"], 50)])
+    chosen, why = signinroute.choose({"default": None, "prefixes": [work]},
+                                     signinroute.running_affinity(proc), LINK)
+    assert chosen is None and "WinRT facades" in why and "Work" in why
+
+
+def test_the_exchange_id_is_read_from_the_link():
+    assert signinroute.exchange_id(LINK) == EXCHANGE
+    assert signinroute.exchange_id("affinity://canva/authorize?code=x") is None
 
 
 def test_with_affinity_running_nowhere_and_no_default_nothing_is_started(tmp_path):
