@@ -15,6 +15,12 @@ released in its own project and leaves this repo.
 - **The next version of the
   [manager](https://github.com/jfacemyer/Affinity-on-Linux-Manager),** which
   this repo's manager is built on.
+- **The Canva sign-in,** new in this repo's manager and not yet in the
+  manager itself: the sign-in now comes back to whichever Affinity asked for
+  it, in any prefix the manager lists, even with the manager closed, so a
+  prefix no longer has to be the Default to sign in. Each prefix's state panel
+  has a Canva sign-in row that says Not signed in until it is, with a Sign in
+  button that shows the steps.
 
 Start the manager from this repo:
 
