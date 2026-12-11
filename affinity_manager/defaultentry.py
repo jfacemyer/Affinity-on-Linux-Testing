@@ -258,6 +258,20 @@ def install_router() -> Path:
     return folder / ROUTER
 
 
+def keep_router() -> bool:
+    """When the manager's affinity:// entry is the router's, the router itself
+    there, current, and with current routes. The entry outlives the router:
+    with ~/.AffinityLinuxManager/Manager gone, the desktop runs python3 on a
+    file that is not there, it exits without a word, and Affinity waits on its
+    sign-in window for nothing. True when the entry is the router's."""
+    entry = url_handler()
+    if not (entry.is_file() and is_router(entry)):
+        return False
+    install_router()
+    write_routes()
+    return True
+
+
 def is_router(path: Path) -> bool:
     return _marker(path, desktopentry.SIGNIN_MARKER) is not None
 
@@ -369,7 +383,8 @@ def claim_sign_in(name: str, path, query=None) -> list[str]:
         return []                           # xdg-mime cannot say: change nothing on a guess
     file = _entry_file(handler) if handler else None
     if file is not None and _marker(file, desktopentry.SIGNIN_MARKER) is not None:
-        write_routes()                      # the router already: keep its routes current
+        install_router()                    # the router already: put it back if it is gone,
+        write_routes()                      # bring it up to date, and its routes too
         return []
     if file is not None and not _managers(file) and _works(file):
         return []                           # somebody else's, and it works

@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from affinity_manager import defaultentry, desktopentry, registry  # noqa: E402
+from affinity_manager import defaultentry, desktopentry, registry, signinroute  # noqa: E402
 
 
 def make_prefix(root: Path, name: str, build="ElementalWarrior-wine-11.19", handler=True):
@@ -367,3 +367,26 @@ def test_a_default_the_registry_does_not_list_stays_in_the_routes(host):
     routes = _routes()
     assert sorted(r["name"] for r in routes["prefixes"]) == ["Solo", "Work"]
     assert routes["default"] == str(solo)
+
+
+def test_a_router_that_is_gone_is_put_back_while_its_entry_is_the_handler(host):
+    # The entry outlives the router: the desktop ran python3 on a missing file
+    # and the sign-in waited for nothing.
+    root, _ = host
+    work = make_prefix(root, "Work")
+    _register(root, "Work")
+    defaultentry.claim_sign_in("Work", work, query=lambda mime: "")
+    router = defaultentry.router_dir() / defaultentry.ROUTER
+    router.unlink()
+    (defaultentry.router_dir() / "liveness.py").unlink()
+    assert defaultentry.claim_sign_in(
+        "Work", work, query=lambda mime: "affinity-url-handler.desktop") == []
+    assert router.is_file() and (defaultentry.router_dir() / "liveness.py").is_file()
+    router.write_text("an older router")
+    assert defaultentry.keep_router()
+    assert router.read_bytes() == Path(signinroute.__file__).read_bytes()
+
+
+def test_keep_router_leaves_alone_a_handler_that_is_not_the_router(host):
+    assert not defaultentry.keep_router()
+    assert not (defaultentry.router_dir() / defaultentry.ROUTER).exists()
