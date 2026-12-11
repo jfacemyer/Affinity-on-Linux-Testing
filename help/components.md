@@ -100,9 +100,27 @@ Project: [WebView2](https://developer.microsoft.com/microsoft-edge/webview2)
 
 Affinity asks for a free Canva account before it can be used. You sign in once per prefix: the sign-in is kept inside the prefix, so a clone, a backup or a settings copy carries it, and a new prefix starts signed out. Until it is signed in, this row says **Not signed in** in the warning color; its **Sign in** button explains the steps and starts Affinity if needed, and its menu can copy the sign-in from another prefix that has it.
 
-- Signing in opens your browser. When you are done there, the browser hands the sign-in back to whichever Affinity asked for it, through the manager's sign-in handler, which works with the manager closed.
-- Keep that Affinity open until it is signed in. Only the Affinity where you chose Log in can finish the sign-in: one started afterwards cannot, so if Affinity was closed, start it and sign in again.
-- If the sign-in never comes back, use **Sign-in help** in the same menu: it takes the link from the browser by hand.
+#### How the sign-in comes back to Affinity
+
+Choosing **Log in** in Affinity opens your browser at Canva. When you are done there, the browser opens an `affinity://` link carrying a one-time code and the id of this sign-in. Affinity takes the link only in the window where you chose Log in, and only while it is still open: an Affinity started afterwards does not know the id and drops the link without a word. So keep that Affinity open until it says you are signed in, and if it was closed, start it and choose Log in again.
+
+The browser hands the link to whatever the desktop runs for `affinity://` links. The manager sets up its own the first time you start Affinity from it or make a prefix the Default, and it does not depend on the Default. It is a small program, the sign-in router, which works with the manager closed. It finds the Affinity that is waiting among the prefixes the manager lists and passes the link to it:
+
+| When the link arrives | What happens |
+|---|---|
+| Affinity is open in one prefix | The link goes to it. |
+| Affinity is open in several prefixes | The link goes to the one that asked for this sign-in, when the Affinity on Linux loader there records which sign-in it waits for; otherwise to the one started last. |
+| Affinity is open nowhere | Nothing is started, since a new Affinity could not take the link. A notification says to start Affinity and sign in again. |
+| The link is from an earlier attempt | Nothing is passed on. A notification says to choose Log in again and finish in the browser tab that opens. |
+| The prefix lacks the [.NET WinRT facades](#net-winrt-facades) | Nothing is passed on, because without them the link leaves the sign-in window open and the main window black. A notification names the row to install. |
+| The prefix's Wine cannot take the sign-in | Nothing is passed on, because that Wine would crash Affinity. A notification says so. |
+| Affinity is open only in a prefix the manager does not list | Nothing is passed on. Add the prefix with **Find prefixes**, or use **Sign-in help** there. |
+
+Where it lives, for the curious: the router is `~/.AffinityLinuxManager/Manager/sign-in/affinity_sign_in.py`, beside a list of the manager's prefixes (`routes.json`) and a log (`sign-in.log`, which records only the link's length, never the link). The desktop finds it through a hidden menu entry, `~/.local/share/applications/affinity-url-handler.desktop`. The list follows every change to the manager's prefixes. If the router is deleted, the menu entry shows a notification instead of failing silently, and opening the manager once puts the router back; each start of the manager also brings an older router up to date.
+
+When another installer had set up its own handler, the manager asks after an install whether to take it over, and **Make Default** takes it too. The other one is moved into `host-backups` in the manager's directory, not deleted.
+
+If the sign-in never comes back, use **Sign-in help…** in the row's menu: it takes the link from the browser by hand.
 
 ## Affinity on Linux add-ons
 

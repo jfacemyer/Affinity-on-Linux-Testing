@@ -32,6 +32,9 @@ from PyQt6.QtCore import QEvent, QObject, QProcess, QProcessEnvironment, Qt, QTh
 from PyQt6.QtGui import QBrush, QColor, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QStyle,
+    QToolButton,
+    QWhatsThis,
     QApplication,
     QComboBox,
     QFrame,
@@ -2009,8 +2012,41 @@ class CollisionDialog(SizedDialog):
         self.accept()
 
 
+def explained(widget: QWidget, text: str) -> QWidget:
+    """The widget with a "What does this mean?" button after it, which shows
+    `text` in a balloon over the window. A balloon rather than the Help window:
+    the dialogs these sit in are modal, and a modal dialog leaves no other
+    window able to take a click."""
+    row = QWidget()
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.addWidget(widget)
+    button = QToolButton()
+    button.setIcon(row.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxQuestion))
+    button.setAutoRaise(True)
+    button.setToolTip("What does this mean?")
+    button.setAccessibleName("What does this mean?")
+    button.clicked.connect(lambda: QWhatsThis.showText(
+        button.mapToGlobal(button.rect().bottomLeft()), text, button))
+    layout.addWidget(button)
+    layout.addStretch(1)
+    row.explain_button = button          # for the tests
+    return row
+
+
 class NewPrefixDialog(SizedDialog):
     FIT_MIN_WIDTH = 620
+    DEFAULT_MEANS = (
+        "<p><b>The Default</b> is the prefix that the menu's <b>Affinity</b> entry "
+        "starts, and that a double-clicked Affinity document opens in. One prefix "
+        "is the Default at a time.</p>"
+        "<p>Checked, this prefix becomes the Default when its install finishes, "
+        "in place of the one that is the Default now; <b>Make Default</b> gives it "
+        "back. Unchecked, the Default stays as it is, and this prefix starts from "
+        "the manager's <b>Launch</b>, or from a menu entry of its own (<b>Add to "
+        "menu</b>).</p>"
+        "<p>The Canva sign-in works either way: it comes back to whichever "
+        "Affinity asked for it.</p>")
 
     def __init__(self, parent, reg: registry.Registry):
         super().__init__(parent)
@@ -2100,6 +2136,10 @@ class NewPrefixDialog(SizedDialog):
                                        "only \"Affinity\"; this shows the active document's name in "
                                        "the menu bar as well. It can be added later from the panel.")
         opts.addRow("Menu bar", self.document_title)
+        self.make_default = QCheckBox("Make this new prefix the Default")
+        self.make_default.setChecked(True)
+        self.make_default.setToolTip("Done when the install finishes. Make Default changes it later.")
+        opts.addRow("Default", explained(self.make_default, self.DEFAULT_MEANS))
 
         # Asked here, done later: settings can only go in once Wine has made
         # the prefix (drive letters need its dosdevices), and before Affinity
@@ -2217,6 +2257,9 @@ class NewPrefixDialog(SizedDialog):
         size = self.size_choice.currentData()
         if size:
             options["interface_dpi"], options["interface_chosen"] = int(size[0]), bool(size[1])
+        # Not for the install's steps: read when it finishes (_default_after_install),
+        # and kept with the other choices so a resumed install still does it.
+        options["make_default"] = self.make_default.isChecked()
         skip = set() if self.help_window.isChecked() else {"webview2"}
         if not self.document_title.isChecked():
             skip.add("document-title")
@@ -5919,7 +5962,7 @@ class ManagerWindow(QMainWindow):
             self.reg.set_install_pending(name, None)
         self.state_panel.set_resumable(False)
         self._restatus(name)
-        self._default_if_none(name)
+        self._default_after_install(name, options)
         self._maybe_offer_carry()            # settings go in before Affinity first starts
         box = message_box(self, QMessageBox.Icon.Information, "Affinity is installed",
                           f"{name} is ready. Start and check starts Affinity there and "
@@ -5933,6 +5976,29 @@ class ManagerWindow(QMainWindow):
         if box.clickedButton() is start:
             self._select_name(name)
             self.start_and_check()
+
+    def _default_after_install(self, name, options):
+        """New prefix's "Make it the Default" (on unless unchecked): the new
+        prefix becomes the Default, as Make Default does, and an entry somebody
+        else wrote is set aside. Unchecked, the Default is left alone and only
+        the Canva sign-in link is set up. An install started by a manager
+        without the box keeps the rule it had: the Default only when there is
+        none (_default_if_none)."""
+        choice = (options or {}).get("make_default")
+        if choice is None:
+            self._default_if_none(name)
+            return
+        entry = self.reg.by_name(name)
+        if entry is None:
+            return
+        if not choice:
+            self._claim_sign_in(name, entry["path"], ask=True)
+            return
+        try:
+            plan = defaultentry.plan(name, entry["path"])
+        except FileNotFoundError:
+            return                       # Affinity not installed after all
+        self._apply_default(plan, quiet=True)
 
     def _default_if_none(self, name):
         """With no Affinity menu entry at all, a prefix that has finished Setup
@@ -6409,6 +6475,7 @@ class ManagerWindow(QMainWindow):
             return
         self.refresh()
         self.status.setText(f"{plan.to_name} is the Default.")
+        prefixlog.write(plan.to_name, "Made the Default" + "".join(f"; {n}" for n in notes))
         if notes and not quiet:
             QMessageBox.information(self, "Default changed", "\n\n".join(notes))
 

@@ -43,18 +43,28 @@ the next time Affinity starts.
 
 - Documents open in the Default: make the prefix the Default (**Make
   Default**).
-- The sign-in comes back to whichever Affinity asked for it, in any prefix
-  the manager lists, once the manager's sign-in handler has it. When another
-  installer had set up its own, the manager asks after an install whether to
-  take it over; **Make Default** takes it too. What the handler did is in
-  `sign-in/sign-in.log` in the manager's directory.
-- Check the **Launcher** and **WinRT metadata** rows; repair either if it
-  needs it.
+- The sign-in comes back only to the Affinity where you chose Log in, and
+  only while it is open. If it was closed, start it and choose Log in
+  again. A notification says why when a link cannot be passed on. How
+  it works, step by step: [Canva sign-in](components.md#canva-sign-in).
+- When another installer had set up its own handler, the manager asks after
+  an install whether to take it over; **Make Default** takes it too. What
+  the handler did is in `sign-in/sign-in.log` in the manager's directory.
+- Check the **Launcher**, **WinRT metadata** and **.NET WinRT facades**
+  rows; repair any that needs it.
 - For the sign-in, **Sign-in help…** under Selected prefix is the manual
   way round: with Affinity open in that prefix, copy the address of the
   browser's last page (or the affinity:// link it offers to open), paste it
   there, and press **Hand to Affinity**. The link works for a few minutes
   only; if nothing happens, sign in again and paste the new one.
+
+## The main window is black after signing in
+
+The sign-in window stays open, the main window is black behind Welcome,
+and the next start asks you to sign in again. The prefix lacks .NET's WinRT
+facades, which the code that takes the sign-in needs. Close Affinity,
+install the **.NET WinRT facades** row in the state panel, then start
+Affinity and sign in again.
 
 ## Affinity hangs at start, or some filters freeze it
 

@@ -39,6 +39,13 @@ def new_dialog(tmp_path, monkeypatch):
     d.reject()
 
 
+def test_a_new_prefix_becomes_the_default_unless_unchecked(new_dialog):
+    assert new_dialog.make_default.isChecked()
+    assert new_dialog.install_options()[0]["make_default"] is True
+    new_dialog.make_default.setChecked(False)
+    assert new_dialog.install_options()[0]["make_default"] is False
+
+
 def test_with_nothing_to_copy_a_new_prefix_starts_with_stock_settings(new_dialog):
     assert new_dialog.carry_from() is None
     assert not new_dialog.carry.isEnabled()
@@ -214,7 +221,8 @@ def test_a_kept_installer_shows_its_own_version(new_dialog, tmp_path):
 def test_the_options_are_always_shown_and_ask_nothing_by_default(new_dialog):
     assert not new_dialog.options_box.isHidden()
     options, skip = new_dialog.install_options()
-    assert set(options) == {"desktop_scale", "interface_dpi", "interface_chosen"} and skip == set()
+    assert set(options) == {"desktop_scale", "interface_dpi", "interface_chosen",
+                            "make_default"} and skip == set()
     assert options["interface_chosen"] is False      # the default: match the desktop
     assert options["desktop_scale"] > 0
     assert "click Install" in new_dialog.note.text()
@@ -336,3 +344,12 @@ def test_only_delete_acts_on_several(tmp_path):
     tree.topLevelItem(1).setSelected(True)
     assert w.selected_entry() is None, "a single-prefix action must not pick one"
     assert [e["name"] for e in w.selected_entries()] == ["a", "b"]
+
+
+def test_the_default_box_says_what_it_means(new_dialog, monkeypatch):
+    shown = []
+    monkeypatch.setattr(app.QWhatsThis, "showText", lambda pos, text, widget=None: shown.append(text))
+    row = new_dialog.make_default.parentWidget()
+    row.explain_button.click()
+    assert shown == [app.NewPrefixDialog.DEFAULT_MEANS]
+    assert "Make this new prefix the Default" == new_dialog.make_default.text()
