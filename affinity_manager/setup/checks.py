@@ -1588,7 +1588,7 @@ def components() -> list[Check]:
         WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A),
         SignInCheck("signin", "Canva sign-in",
                     "Affinity asks for a free Canva account; each prefix is signed in once.",
-                    requires=("affinity",), group=A),
+                    requires=("affinity", "winrt-facades"), group=A),
         Vkd3dCheck("vkd3d-proton", "vkd3d-proton", "Affinity's Direct3D 12 drawing, on Vulkan.",
                    requires=("affinity",), group=X),
         LoaderCheck("loader", "Affinity on Linux loader", "Fixes to Affinity's own code, applied as it starts.",
