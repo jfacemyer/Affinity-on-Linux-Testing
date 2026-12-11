@@ -20,7 +20,14 @@ released in its own project and leaves this repo.
   it, in any prefix the manager lists, even with the manager closed, so a
   prefix no longer has to be the Default to sign in. Each prefix's state panel
   has a Canva sign-in row that says Not signed in until it is, with a Sign in
-  button that shows the steps.
+  button that shows the steps. When the sign-in cannot reach Affinity (it was
+  closed, or the link is from an earlier attempt), a notification says why.
+- **The .NET WinRT facades,** a new state panel row: without them, signing in
+  left the main window black and the sign-in window open, and the next start
+  asked again. A new prefix gets them; on an existing prefix, check it and
+  install the row if it says Missing.
+- **Make this new prefix the Default,** a new box under Options in New
+  prefix, checked unless you uncheck it.
 
 Start the manager from this repo:
 
