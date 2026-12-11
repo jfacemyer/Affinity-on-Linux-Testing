@@ -30,10 +30,12 @@ def flow(window, monkeypatch):
     w._restatus = lambda name: None
     for name in ("install_prefix", "_install_step", "_installed", "_run_task", "_install_log",
                  "_install_activity", "_install_pause", "_install_paused", "_install_cancel",
-                 "_appimage_owns"):
+                 "_appimage_owns", "_default_after_install"):
         setattr(w, name, types.MethodType(getattr(app.ManagerWindow, name), w))
     w._refuse = lambda exc: calls.append(("refused", str(exc)))
     w._default_if_none = lambda n: calls.append(("default", n))
+    w._apply_default = lambda plan, quiet=False: calls.append(("made default", plan.to_name, quiet))
+    w._claim_sign_in = lambda n, path, ask=False: calls.append(("sign-in", n, ask))
     w._maybe_offer_carry = lambda: calls.append(("carry",))
     w._select_name = lambda n: None
     w.start_and_check = lambda: calls.append(("start",))
@@ -236,3 +238,23 @@ def test_log_lines_name_what_a_step_is_doing():
     assert app.install_activity("Running winetricks dotnet48 (this can take several minutes)") == "Installing"
     assert app.install_activity("Updating the prefix for this Wine (wineboot)") == "Setting up"
     assert app.install_activity("Set Wine's renderer to Vulkan") is None
+
+
+@pytest.mark.parametrize("choice, expected", [
+    (True, ("made default", "Managed", True)),
+    (False, ("sign-in", "Managed", True)),
+    (None, ("default", "Managed")),
+])
+def test_the_new_prefix_becomes_the_default_unless_unchecked(flow, monkeypatch, choice, expected):
+    # Checked (the box's default): the Default, even over another prefix's.
+    # Unchecked: left alone, only the sign-in link. An install started by a
+    # manager without the box: the old rule, the Default only when there is none.
+    monkeypatch.setattr(flow.app.setup_checks, "install_new", lambda ctx, skip, on_step: [])
+    monkeypatch.setattr(flow.app.defaultentry, "plan",
+                        lambda name, path: types.SimpleNamespace(to_name=name))
+    flow.answers.append("Close")
+    options = {} if choice is None else {"make_default": choice}
+    flow.w.install_prefix("Managed", options, set())
+    flow.wait()
+    made = [c for c in flow.calls if c[0] in ("made default", "sign-in", "default")]
+    assert made == [expected]

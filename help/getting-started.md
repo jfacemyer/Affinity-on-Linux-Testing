@@ -18,18 +18,19 @@ it.
 Under **Options** the New prefix window shows what the install will do,
 and lets you change it: the Wine build, an older Affinity from an installer
 you kept, whether to set up the Help window and the document's name in the
-menu bar, and whose settings to start with. Settings are copied from the
-Default prefix, or with no Default from the prefix you used Affinity in
-last; choose **Start with Affinity's stock settings** for a clean start.
-You can leave them all alone.
+menu bar, whether the new prefix becomes the Default, and whose settings to
+start with. Settings are copied from the Default prefix, or with no Default
+from the prefix you used Affinity in last; choose **Start with Affinity's
+stock settings** for a clean start. You can leave them all alone.
 
 ## Every day
 
 - **Launch** starts Affinity in the selected prefix.
 - **Make Default** decides which prefix the menu's Affinity entry and a
-  double-clicked document use. The Canva sign-in does not depend on it: it
-  comes back to whichever Affinity asked for it, even with the manager
-  closed, and starts the Default only when no Affinity is open.
+  double-clicked document use. A new prefix becomes the Default when its
+  install finishes, unless you uncheck that under Options. The Canva sign-in
+  does not depend on it: it comes back to whichever Affinity asked for it,
+  even with the manager closed.
 - The **state panel** under the list shows what is in the selected prefix
   and what needs doing. See [The state panel](state-panel.md).
 - **Commands** lists every way the prefix can be run, and Wine's own tools:
