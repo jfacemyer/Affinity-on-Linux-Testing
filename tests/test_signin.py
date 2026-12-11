@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 
 import AffinityLinuxManager as app
-from affinity_manager import commands, liveness, signin
+from affinity_manager import commands, liveness, signin, signinroute
 
 QAPP = QApplication.instance() or QApplication(sys.argv)
 
@@ -65,6 +65,17 @@ def test_the_window_hands_the_link_only_to_a_running_affinity(tmp_path, monkeypa
     d.hand.click()
     assert started == [] and "not running" in d.outcome.text()
     state["now"] = liveness.RUNNING
+    d.hand.click()                                  # no WinRT facades in this prefix
+    assert started == [] and "WinRT facades" in d.outcome.text()
+    facade = tmp_path / signinroute.FACADE
+    facade.parent.mkdir(parents=True)
+    facade.write_bytes(b"MZ")
+    marker = tmp_path / signinroute.PENDING.replace("*", "me")
+    marker.parent.mkdir(parents=True)
+    marker.write_text("00000000-1111-2222-3333-444444444444\n")
+    d.hand.click()                                  # Affinity here waits for another sign-in
+    assert started == [] and "earlier sign-in" in d.outcome.text()
+    marker.unlink()                                 # a loader that records nothing
     d.hand.click()
     assert started == [("/wine", ["C:/launcher.exe", LINK])]
     assert d.link.text() == "" and d.outcome.text().startswith("Handed to Affinity")

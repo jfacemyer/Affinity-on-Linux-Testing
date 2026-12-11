@@ -8,21 +8,30 @@ the wrong Affinity (iosephus, 2026-12-10). Trying a new prefix meant making it
 the Default first.
 
 This is the registered handler instead. It sends the link to the Affinity
-that asked for it:
+that asked for it, which is the only one that can use it: Affinity keeps the
+sign-in's exchange id in memory from the click on Log in, and
+CanvaSignInController.ConsumeCallbackUrl drops, without a word, a link whose
+exchange id is not that one (read from Serif.Affinity.dll, measured on 3.3.3,
+2026-12-11). So:
 
 - Affinity running in one managed prefix: there.
-- Running in several: the one started most recently.
-- Running nowhere: the Default, which starts with the link, as before.
+- Running in several: the one the loader's fixes recorded as waiting for
+  this exchange id (sign-in-pending, beside the loader's log); with a loader
+  that does not record it, the one started most recently, which is a guess.
+- Running nowhere: nothing is started. A new Affinity would drop the link,
+  so the user is told to start Affinity and sign in again.
 
 Only prefixes whose Wine can take the callback get it (defaultentry.
-sign_in_supported): elsewhere it crashes the running Affinity. Affinity
-running in a prefix the manager does not know is not guessed at.
+sign_in_supported): elsewhere it crashes the running Affinity. Nor do prefixes
+without .NET's WinRT facades (the manager's "winrt-facades" row): .NET cannot
+compile the code that reads the link, and the exception leaves the sign-in
+window open and the main window black. Affinity running in a prefix the
+manager does not know is not guessed at.
 
 The manager copies this file, with liveness.py beside it, into its own
 directory (defaultentry.install_router) and writes routes.json there: each
-managed prefix's launch command and which one is the Default. Run as
-`python3 -I affinity_sign_in.py <link>`; standard library only, so it runs
-without the manager or Qt.
+managed prefix's launch command. Run as `python3 -I affinity_sign_in.py
+<link>`; standard library only, so it runs without the manager or Qt.
 
 The link is a short-lived credential: never logged, only its length.
 """
@@ -35,6 +44,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 try:
@@ -47,6 +57,12 @@ SCHEME = "affinity://"
 ROUTES = "routes.json"
 LOG = "sign-in.log"
 LOG_KEEP = 200                      # lines
+# System.Runtime.WindowsRuntime in the GAC: checks.WINRT_FACADES, the first one.
+FACADE = ("drive_c/windows/Microsoft.NET/assembly/GAC_MSIL/System.Runtime.WindowsRuntime/"
+          "v4.0_4.0.0.0__b77a5c561934e089/System.Runtime.WindowsRuntime.dll")
+# Written by the loader's fixes (SignInMarkerPatch) when Affinity opens the
+# browser to sign in: the exchange id it now waits for.
+PENDING = "drive_c/users/*/AppData/Local/AffinityOnLinux/sign-in-pending"
 
 
 def load_routes(folder: Path) -> dict:
@@ -91,18 +107,62 @@ def running_affinity(proc_root="/proc") -> dict[str, float]:
     return found
 
 
-def choose(routes: dict, running: dict[str, float]) -> tuple[dict | None, str]:
+def has_facades(prefix: str) -> bool:
+    return (Path(prefix) / FACADE).is_file()
+
+
+def exchange_id(url: str) -> str | None:
+    """The sign-in's exchange id in an affinity:// link, lower case."""
+    try:
+        values = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("exchangeId")
+    except ValueError:
+        return None
+    return values[0].strip().lower() if values and values[0].strip() else None
+
+
+def waiting_for(prefix: str) -> set[str]:
+    """The exchange ids Affinity in this prefix recorded as waiting for:
+    empty when its loader does not record them."""
+    found: set[str] = set()
+    for marker in Path(prefix).glob(PENDING):
+        try:
+            found.update(line.strip().lower() for line in marker.read_text().splitlines()
+                         if line.strip())
+        except OSError:
+            continue
+    return found
+
+
+def choose(routes: dict, running: dict[str, float], url: str = "") -> tuple[dict | None, str]:
     """The prefix the link goes to, and why, in words for the log or the user."""
     by_path = {liveness._realpath(r.get("path", "")): r for r in routes["prefixes"]
                if isinstance(r, dict) and r.get("path") and r.get("argv")}
     mine = {p: t for p, t in running.items() if p in by_path}
     takers = {p: t for p, t in mine.items() if by_path[p].get("sign_in")}
+    ready = {p: t for p, t in takers.items() if has_facades(p)}
+    if ready:
+        wanted = exchange_id(url)
+        recorded = {p: waiting_for(p) for p in ready}
+        asked = [p for p in ready if wanted and wanted in recorded[p]]
+        if asked:
+            return by_path[asked[0]], "Affinity there asked for this sign-in"
+        # A prefix that recorded what it waits for, and it is not this, would
+        # drop the link: only the others can have asked.
+        possible = {p: t for p, t in ready.items() if not wanted or not recorded[p]}
+        if not possible:
+            return None, ("This sign-in is from an earlier attempt, or from an Affinity that has "
+                          "closed since, so Affinity would ignore it. In Affinity, choose Log in "
+                          "again and finish in the browser tab that opens.")
+        if len(possible) == 1:
+            return by_path[next(iter(possible))], "Affinity is running there"
+        newest = max(possible, key=lambda p: possible[p])
+        return by_path[newest], ("Affinity is running in more than one prefix, and their loaders "
+                                 "do not say which one asked; this one started last")
     if takers:
-        newest = max(takers, key=lambda p: takers[p])
-        route = by_path[newest]
-        why = ("Affinity is running there" if len(takers) == 1 else
-               "Affinity is running in more than one prefix; this one started last")
-        return route, why
+        names = ", ".join(sorted(by_path[p].get("name", p) for p in takers))
+        return None, (f"Affinity in {names} cannot take the Canva sign-in: .NET's WinRT facades "
+                      "are missing there. Close Affinity, check that prefix in the manager and "
+                      "install the .NET WinRT facades row, then sign in again.")
     if mine:
         names = ", ".join(sorted(by_path[p].get("name", p) for p in mine))
         return None, (f"Affinity is running in {names}, whose Wine cannot take the Canva "
@@ -110,13 +170,9 @@ def choose(routes: dict, running: dict[str, float]) -> tuple[dict | None, str]:
     others = sorted(p for p in running if p not in by_path)
     if others:
         return None, (f"Affinity is running in {', '.join(others)}, which the manager does "
-                      "not manage. Add it with Find prefixes, or use Sign-in help there.")
-    default = routes.get("default")
-    route = by_path.get(liveness._realpath(default)) if default else None
-    if route and route.get("sign_in"):
-        return route, "Affinity was not running, so the Default starts with the link"
-    return None, ("Affinity is not running in any prefix. Start it, then sign in "
-                  "again from Affinity.")
+                      "not list. Add it with Find prefixes, or use Sign-in help there.")
+    return None, ("Affinity is not running, so this sign-in cannot finish: Affinity takes it "
+                  "only in the window where Log in was chosen. Start Affinity, then sign in again.")
 
 
 def _log(folder: Path, line: str) -> None:
@@ -143,7 +199,7 @@ def _notify(text: str) -> None:
 
 def hand(route: dict, url: str, popen=subprocess.Popen) -> None:
     """Start the prefix's launch command with the link; its launcher hands the
-    link to the running Affinity, or starts one with it."""
+    link to the running Affinity."""
     env = dict(os.environ)
     env.update({str(k): str(v) for k, v in (route.get("env") or {}).items()})
     popen([str(a) for a in route["argv"]] + [url], env=env, cwd=route.get("path") or None,
@@ -159,7 +215,7 @@ def main(argv=None, folder: Path | None = None, proc_root="/proc", popen=subproc
     if not url.startswith(SCHEME) or not 20 < len(url) < 8192:
         _log(folder, f"ignored: not a sign-in link ({len(url)} characters)")
         return 2
-    route, why = choose(load_routes(folder), running_affinity(proc_root))
+    route, why = choose(load_routes(folder), running_affinity(proc_root), url)
     if route is None:
         _log(folder, f"not handed ({len(url)} characters): {why}")
         notify(why)

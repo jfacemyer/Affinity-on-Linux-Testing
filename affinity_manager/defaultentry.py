@@ -270,8 +270,11 @@ def write_routes(also: tuple[str, str | Path] | None = None) -> int:
     """routes.json for the router: each managed prefix's launch command,
     whether its Wine can take the sign-in, and which is the Default. `also`
     adds a prefix the registry does not list (an AppImage install making
-    itself the Default). Returns how many prefixes can take the sign-in."""
+    itself the Default); such a prefix stays listed while it is the Default.
+    Returns how many prefixes can take the sign-in."""
     entries = [(e["name"], Path(e["path"]).expanduser()) for e in registry.Registry().entries]
+    if also is None:
+        also = _unlisted_default(entries)
     if also and all(p != Path(also[1]).expanduser() for _, p in entries):
         entries.append((also[0], Path(also[1]).expanduser()))
     routes = []
@@ -291,6 +294,20 @@ def write_routes(also: tuple[str, str | Path] | None = None) -> int:
     tmp.write_text(json.dumps({"default": default, "prefixes": routes}, indent=1) + "\n")
     tmp.replace(folder / ROUTES)
     return sum(1 for r in routes if r["sign_in"])
+
+
+def _unlisted_default(entries: list[tuple[str, Path]]) -> tuple[str, str] | None:
+    """The Default, from the routes written last, when the registry does not
+    list its prefix (an AppImage install that made itself the Default)."""
+    try:
+        old = json.loads((router_dir() / ROUTES).read_text())
+        path = old.get("default")
+        route = next(r for r in old.get("prefixes", []) if r.get("path") == path)
+    except (OSError, ValueError, AttributeError, StopIteration):
+        return None
+    if not path or any(p == Path(path).expanduser() for _, p in entries):
+        return None
+    return (str(route.get("name") or path), str(path))
 
 
 def _write_url_handler(notes: list[str]) -> None:
@@ -443,7 +460,7 @@ def apply(p: DefaultPlan, definitions=None) -> list[str]:
     _write(main_entry(), lines + markers)
 
     if p.sign_in or router_installed():
-        write_routes(also=(p.to_name, p.to_path))      # the Default is the fallback
+        write_routes(also=(p.to_name, p.to_path))      # it may be one the registry does not list
     if p.sign_in:
         _write_url_handler(notes)
 

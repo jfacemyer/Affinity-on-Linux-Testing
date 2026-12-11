@@ -93,6 +93,7 @@ from affinity_manager import (
     selfupdate,
     signin,
     signincopy,
+    signinroute,
     singleinstance,
     registry,
     ui,
@@ -352,7 +353,7 @@ class SignInDialog(SizedDialog):
         layout.setSpacing(12)
         text = QLabel(
             "Signing in to Canva opens your browser. When you finish there, the browser "
-            "hands a link back to Affinity, through the Default prefix. If Affinity does "
+            "hands a link back to the Affinity that asked for it. If Affinity does "
             "not sign in:<ol>"
             f"<li>Keep Affinity open in <b>{name}</b>.</li>"
             "<li>Copy the address of the browser's last page, or the affinity:// link it "
@@ -403,6 +404,18 @@ class SignInDialog(SizedDialog):
         if liveness.scan(path).state != liveness.RUNNING:
             self.outcome.setText(f"Affinity is not running in {self.entry['name']}. Start it, "
                                 "then press Hand to Affinity again.")
+            return
+        if not signinroute.has_facades(str(path)):
+            self.outcome.setText(f".NET's WinRT facades are missing in {self.entry['name']}, so "
+                                "Affinity there cannot take the sign-in. Close Affinity, check "
+                                "this prefix and install the .NET WinRT facades row, then sign "
+                                "in again.")
+            return
+        recorded = signinroute.waiting_for(str(path))
+        if recorded and signinroute.exchange_id(url) not in recorded:
+            self.outcome.setText("This link is from an earlier sign-in, or from another prefix, "
+                                "so Affinity here would ignore it. In Affinity, choose Log in "
+                                "again, finish in the new browser tab, and paste that link.")
             return
         try:
             command, _ = defaultentry.launch_command(path)

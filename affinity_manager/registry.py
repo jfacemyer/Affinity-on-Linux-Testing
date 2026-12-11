@@ -207,6 +207,20 @@ class Registry:
             f.flush()
             os.fsync(f.fileno())
         tmp.replace(self.path)
+        self._refresh_sign_in_routes()
+
+    @staticmethod
+    def _refresh_sign_in_routes() -> None:
+        """The sign-in router's list follows this one, once the router is set
+        up: a prefix added, renamed or removed is where the next sign-in can
+        go, or no longer go, at once, not after its next Launch from the
+        manager. Nothing here may stop this list being saved."""
+        try:
+            from . import defaultentry
+            if defaultentry.router_installed():
+                defaultentry.write_routes()
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     # ── queries ──────────────────────────────────────────────────────────────
 
