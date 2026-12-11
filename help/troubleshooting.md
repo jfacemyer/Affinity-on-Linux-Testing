@@ -104,7 +104,7 @@ It downloads Return Affinity Colors 3.0.1 once (93 MB, checked against its pinne
 | GPU Selection, GPU rendering | The GPU row: **Change GPU**. |
 | Set DPI Scaling | The Interface size row: **Match desktop** or **Change size**. |
 | Reinstall WinMetadata | The WinRT metadata row: **Repair**. |
-| File Manager Integration, Fix Canva Sign-in (v3) | **Make Default**, and the Launcher and WinRT metadata rows. |
+| File Manager Integration, Fix Canva Sign-in (v3) | **Make Default**, and the Launcher, WinRT metadata and .NET WinRT facades rows. |
 | Paste Sign-in URL (v3) | **Sign-in help…**, under Selected prefix. |
 | WebView2 Runtime (v3) | The WebView2 row: **Install**. |
 | Fix Settings (v3), Install Affinity on Linux fixes | The loader row, under Affinity on Linux add-ons: the settings fix is part of the loader. |
