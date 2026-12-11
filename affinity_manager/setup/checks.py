@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
@@ -873,6 +874,96 @@ class WinMetadataCheck(Check):
         ctx.log("Installed Windows.winmd")
 
 
+# The two .NET Framework assemblies winetricks' dotnet48 leaves out: Microsoft's
+# offline installer carries them only in its packages for Windows 8 and later,
+# which it does not install under Wine. Name -> SHA-256 of the file.
+WINRT_FACADES = {
+    "System.Runtime.WindowsRuntime": "1e1e6b4ac4e758fe1066e315f7928c393e1216dbe55c318803dd107123e1a8e3",
+    "System.Runtime.WindowsRuntime.UI.Xaml": "8e035a8667213e5a87b69757251a00c7c5f72c5b1b8f7578ec20688629b189e1",
+}
+NDP48 = "ndp48-x86-x64-allos-enu.exe"
+NDP48_URL = ("https://download.visualstudio.microsoft.com/download/pr/"
+             "7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/" + NDP48)
+NDP48_SHA256 = "95889d6de3f2070c07790ad6cf2000d33d9a1bdfc6a381725ab82ab1c314fd53"
+NDP48_SIZE = 72721568
+NDP48_WINDOWS10 = "x64-Windows10.0-KB4486153-x64.cab"
+
+
+def winrt_facade(prefix: Path, name: str) -> Path:
+    return (prefix / "drive_c/windows/Microsoft.NET/assembly/GAC_MSIL" / name
+            / "v4.0_4.0.0.0__b77a5c561934e089" / f"{name}.dll")
+
+
+def _ndp48(ctx: Context) -> Path:
+    """Microsoft's .NET 4.8 offline installer: the copy dotnet48 left in
+    winetricks' cache, or else a download of the same file."""
+    from .. import managerfiles
+    cached = managerfiles.winetricks_cache() / "dotnet48" / NDP48
+    if cached.is_file() and _sha(cached) == NDP48_SHA256:
+        return cached
+    art = catalog_mod.Artifact(kind="dotnet48", id="4.8", version="4.8", url=NDP48_URL,
+                               sha256=NDP48_SHA256, size=NDP48_SIZE)
+    fetch = ctx.options.get("fetch")
+    progress = download_note(ctx, f"{NDP48} (Microsoft's .NET 4.8 installer)")
+    try:
+        if callable(fetch):
+            return store.download(art, progress, fetch=fetch)
+        return store.download(art, progress)
+    except store.StoreError as exc:
+        raise InstallError(str(exc)) from exc
+    finally:
+        ctx.note("")
+
+
+class WinRtFacadesCheck(Check):
+    """System.Runtime.WindowsRuntime and its UI.Xaml companion, in the GAC.
+    Without the first, .NET cannot compile
+    Serif.Affinity.Application.ProcessCommandLineArguments, so a running
+    Affinity drops whatever another start hands it. For the Canva sign-in
+    that leaves the sign-in window open, the main window black, and the
+    sign-in unsaved (measured on 3.3.3 with a trace of the managed calls,
+    2026-12-11). The old installer copied the same two files in."""
+
+    def status(self, ctx: Context) -> Status:
+        missing = [n for n in WINRT_FACADES if not winrt_facade(ctx.prefix, n).is_file()]
+        if missing:
+            return Status(State.MISSING, f"{', '.join(missing)} not installed, so a running "
+                          "Affinity cannot take the Canva sign-in")
+        return Status(State.OK, "System.Runtime.WindowsRuntime")
+
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        if not shutil.which("7z"):
+            raise InstallError("Taking .NET's WinRT facades out of Microsoft's .NET 4.8 installer "
+                               "needs 7z (7-Zip). Install it, then try again.")
+        installer = _ndp48(ctx)
+        run = ctx.options.get("run")
+        runner = run if callable(run) else subprocess.run
+        for stale in ctx.prefix.glob(".winrt-facades-*"):
+            shutil.rmtree(stale, ignore_errors=True)
+        # In the prefix: /tmp may be RAM, and the Windows 10 package is 350 MB.
+        with tempfile.TemporaryDirectory(prefix=".winrt-facades-", dir=ctx.prefix) as tmp:
+            ctx.log(f"Taking .NET's WinRT facades out of {NDP48}")
+            # 7z exits 1 on warnings: the files it produced decide.
+            runner(["7z", "e", "-y", f"-o{tmp}", str(installer), NDP48_WINDOWS10],
+                   capture_output=True, check=False)
+            package = Path(tmp) / NDP48_WINDOWS10
+            if not package.is_file():
+                raise InstallError(f"7z could not take {NDP48_WINDOWS10} out of {NDP48}. "
+                                   "Check the free disk space.")
+            out = Path(tmp) / "facades"
+            runner(["7z", "e", "-y", f"-o{out}", str(package),
+                    *(f"msil_{n.lower()}_b77a5c561934e089_*/*" for n in WINRT_FACADES)],
+                   capture_output=True, check=False)
+            for name, want in WINRT_FACADES.items():
+                source = out / f"{name.lower()}.dll"
+                if _sha(source) != want:
+                    raise InstallError(f"{name}.dll was not found in Microsoft's package, or is not "
+                                       "the file that was tested, so it was not used.")
+                _place(source, winrt_facade(ctx.prefix, name))
+        ctx.log("Installed .NET's WinRT facades (System.Runtime.WindowsRuntime)")
+
+
 class AffinityCheck(Check):
     """Affinity itself, and Update Affinity (decision 16): the release the
     daily check found (the affinity_latest option), Update, Update a copy
@@ -1424,6 +1515,10 @@ def components() -> list[Check]:
         WinMetadataCheck("winmetadata", "WinRT metadata",
                          "What lets a running Affinity receive documents and the Canva sign-in.",
                          requires=("wine",), group=W),
+        WinRtFacadesCheck("winrt-facades", ".NET WinRT facades",
+                          "What lets .NET run the code that takes the Canva sign-in; "
+                          "winetricks' .NET 4.8 leaves it out.",
+                          requires=("wine", "dotnet48"), group=W),
         AffinityCheck("affinity", "Affinity", "Affinity itself.",
                       requires=("wine", "dotnet48", "vcrun2022", "winver"), needs_interaction=True, group=A),
         WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A),

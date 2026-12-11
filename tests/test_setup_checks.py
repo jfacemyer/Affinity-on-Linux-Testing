@@ -69,6 +69,10 @@ def build_prefix(root: Path) -> Path:
     clr = win / "Microsoft.NET" / "Framework64" / "v4.0.30319"
     clr.mkdir(parents=True)
     (clr / "clr.dll").write_bytes(b"MZ microsoft")
+    for name in checks.WINRT_FACADES:
+        facade = checks.winrt_facade(p, name)
+        facade.parent.mkdir(parents=True)
+        facade.write_bytes(b"MZ facade")
     (win / "Fonts").mkdir()
     fonts = {}
     for name, file in checks.CORE_FONTS:
@@ -208,6 +212,12 @@ def test_missing_font_registrations_are_broken(prefix):
 def test_shadowing_winmd_files_are_broken(prefix):
     (prefix / "drive_c/windows/system32/WinMetadata/Windows.Foundation.winmd").write_bytes(b"x")
     assert only_problem(prefix)["winmetadata"][0] is State.BROKEN
+
+
+def test_missing_winrt_facades_are_missing(prefix):
+    checks.winrt_facade(prefix, "System.Runtime.WindowsRuntime").unlink()
+    state, detail = only_problem(prefix)["winrt-facades"]
+    assert state is State.MISSING and "Canva sign-in" in detail
 
 
 def test_older_loader_is_outdated_and_apl_leftovers_are_broken(prefix):

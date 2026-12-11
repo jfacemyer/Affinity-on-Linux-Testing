@@ -68,6 +68,12 @@ On a laptop whose screen runs on the integrated GPU while a separate, faster one
 
 Windows Runtime metadata (the .winmd files): descriptions of Windows' newer system interfaces, which .NET programs read before they can call them. Affinity uses them to hand a document opened from the file manager to the Affinity already running, and to receive the Canva sign-in from the browser. Wine does not include them, so the manager adds them.
 
+### .NET WinRT facades
+
+Two small parts of Microsoft's .NET 4.8, System.Runtime.WindowsRuntime and its UI.Xaml companion, which let .NET programs use the WinRT metadata above. Affinity needs them to take the Canva sign-in from the browser: without them, signing in leaves the sign-in window open and the main window black, and Affinity asks again at the next start.
+
+.NET's installer adds them only on Windows 8 and later, so under Wine it leaves them out. The manager takes them out of that same installer, which winetricks keeps after installing .NET. This needs 7z (7-Zip).
+
 ## Affinity
 
 ### Affinity

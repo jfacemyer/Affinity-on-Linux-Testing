@@ -240,6 +240,79 @@ def test_winmetadata_installs_and_moves_wines_shadows_aside(env):
     assert not (folder / "Windows.Foundation.winmd").exists()   # only the combined file is taken
 
 
+FACADES = {"System.Runtime.WindowsRuntime": b"MZ winrt", "System.Runtime.WindowsRuntime.UI.Xaml": b"MZ xaml"}
+NDP48 = b"MZ ndp48"
+
+
+@pytest.fixture
+def facades(env, monkeypatch):
+    """The facades row with a stand-in 7z: the first run takes the Windows 10
+    package out of the installer, the second the two DLLs out of that."""
+    monkeypatch.setattr(checks, "WINRT_FACADES", {n: sha(d) for n, d in FACADES.items()})
+    monkeypatch.setattr(checks, "NDP48_SHA256", sha(NDP48))
+    monkeypatch.setattr(checks.shutil, "which", lambda name: f"/usr/bin/{name}")
+    runs = []
+
+    def seven_zip(argv, **_kw):
+        runs.append(argv)
+        out = Path(next(a for a in argv if a.startswith("-o"))[2:])
+        out.mkdir(parents=True, exist_ok=True)
+        if argv[-1] == checks.NDP48_WINDOWS10:
+            assert Path(argv[-2]).read_bytes() == NDP48
+            (out / checks.NDP48_WINDOWS10).write_bytes(b"MSCF")
+        else:
+            for name, data in FACADES.items():
+                (out / f"{name.lower()}.dll").write_bytes(data)
+
+    env.ctx.options["run"] = seven_zip
+    for name in FACADES:
+        checks.winrt_facade(env.prefix, name).unlink()
+    env.runs = runs
+    return env
+
+
+def test_winrt_facades_come_from_winetricks_copy_of_the_dotnet_installer(facades):
+    cached = Path(facades.ctx.options["base"]).parent / "cache" / "winetricks" / "dotnet48" / checks.NDP48
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(NDP48)
+    assert state(facades, "winrt-facades") is State.MISSING
+    checks.fix(facades.ctx, ["winrt-facades"])
+    assert state(facades, "winrt-facades") is State.OK
+    for name, data in FACADES.items():
+        assert checks.winrt_facade(facades.prefix, name).read_bytes() == data
+    assert len(facades.runs) == 2
+    assert not list(facades.prefix.glob(".winrt-facades-*"))      # the 350 MB package is gone
+
+
+def test_winrt_facades_download_the_installer_when_winetricks_has_none(facades):
+    served = []
+
+    def fetch(url, dest, progress, total):
+        served.append(url)
+        Path(dest).write_bytes(NDP48)
+
+    facades.ctx.options["fetch"] = fetch
+    checks.fix(facades.ctx, ["winrt-facades"])
+    assert served == [checks.NDP48_URL]
+    assert state(facades, "winrt-facades") is State.OK
+
+
+def test_winrt_facades_refuse_files_that_are_not_the_tested_ones(facades, monkeypatch):
+    cached = Path(facades.ctx.options["base"]).parent / "cache" / "winetricks" / "dotnet48" / checks.NDP48
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(NDP48)
+    monkeypatch.setitem(checks.WINRT_FACADES, "System.Runtime.WindowsRuntime", "0" * 64)
+    with pytest.raises(InstallError, match="not the file that was tested"):
+        checks.WinRtFacadesCheck("winrt-facades", "", "").install(facades.ctx)
+    assert not checks.winrt_facade(facades.prefix, "System.Runtime.WindowsRuntime").exists()
+
+
+def test_winrt_facades_need_7z(facades, monkeypatch):
+    monkeypatch.setattr(checks.shutil, "which", lambda name: None)
+    with pytest.raises(InstallError, match="7z"):
+        checks.WinRtFacadesCheck("winrt-facades", "", "").install(facades.ctx)
+
+
 def test_lowercase_shadow_is_seen_by_the_check(env):
     (env.prefix / "drive_c/windows/system32/WinMetadata/windows.foundation.winmd").write_bytes(b"x")
     assert state(env, "winmetadata") is State.BROKEN
