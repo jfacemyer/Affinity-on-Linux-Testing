@@ -76,7 +76,10 @@ def holder(P) -> Holder:
             return Holder(THIS, name)
         return Holder(OTHER, name, by_manager=True)
     for entry in (defaultentry.main_entry(), defaultentry.url_handler()):
-        if entry.is_file():
+        # The manager's sign-in router holds the link for every install, not
+        # for another one.
+        if entry.is_file() and not (entry == defaultentry.url_handler()
+                                    and defaultentry.is_router(entry)):
             where = defaultentry.launched_prefix(entry)
             return Holder(OTHER, f"the Affinity in {where}" if where else
                           f"another Affinity install ({entry.name})")

@@ -1220,6 +1220,70 @@ def _version_tuple(text: str | None) -> tuple[int, ...]:
     return tuple(int(p) for p in re.findall(r"\d+", text or "")[:3])
 
 
+class SignInCheck(Check):
+    """The Canva sign-in. Affinity asks for a free Canva account before it can
+    be used, and the sign-in lives in the prefix (Wine's credential store and
+    Affinity's session record: signincopy), so each prefix is signed in on its
+    own. The manager cannot sign in for anybody, so until it is done this is a
+    warning (advice) rather than a problem, and the row's choices are the ways
+    to do it: sign in from Affinity, or carry the sign-in over from another
+    prefix that has it. Asked for by Joshua, 2026-12-10, after a sign-in on
+    iosephus never came back."""
+
+    def status(self, ctx: Context) -> Status:
+        from .. import signincopy
+
+        if not (probe.affinity_dir(ctx.prefix) / "Affinity.exe").is_file():
+            return Status(State.OFF, "once Affinity is installed", action=False)
+        if signincopy.signed_in(ctx.prefix):
+            return Status(State.OK, "signed in")
+        return Status(State.OK, "not signed in yet: Affinity asks for a free Canva account",
+                      advice="Not signed in", values={"sources": signed_in_elsewhere(ctx.prefix)})
+
+    def choices(self, status: Status) -> list[Choice]:
+        if not status.advice:
+            return []
+        out = [Choice("Sign in…", "signin", primary=True,
+                      tooltip="How to sign in from Affinity, and start it here if it is not open")]
+        out += [Choice(f"Copy the sign-in from {name}", "copy", path,
+                       tooltip=f"{name} is signed in: carry its sign-in here. Affinity must be "
+                               "closed here.") for name, path in status.values.get("sources", [])]
+        out.append(Choice("Sign-in help…", "help",
+                          tooltip="When the sign-in does not come back from the browser: "
+                                  "paste its link"))
+        return out
+
+    def choices_label(self, status: Status) -> str:
+        return "Sign in"
+
+    def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
+        from .. import signincopy
+
+        if key != "copy" or not isinstance(payload, str):
+            return super().choose(ctx, key, payload)
+        require_quiet(ctx.prefix)
+        source = Path(payload)
+        if not signincopy.copy(source, ctx.prefix):
+            return [f"{source.name} is not signed in any more; nothing was copied."]
+        return [f"Canva sign-in copied from {source.name}."]
+
+
+def signed_in_elsewhere(prefix: Path) -> list[tuple[str, str]]:
+    """The other managed prefixes that are signed in to Canva: (name, path)."""
+    from .. import registry, signincopy
+
+    here = Path(prefix).expanduser().resolve()
+    out = []
+    for entry in registry.Registry().entries:
+        path = Path(entry["path"]).expanduser()
+        try:
+            if path.resolve() != here and signincopy.signed_in(path):
+                out.append((entry["name"], str(path)))
+        except OSError:
+            continue
+    return out
+
+
 class DocumentTitleCheck(Check):
     """The Affinity Document Title plugin: optional. Up to loader 1.0.2 the
     fixes plugin showed the title; a prefix where it is still turned on
@@ -1427,6 +1491,9 @@ def components() -> list[Check]:
         AffinityCheck("affinity", "Affinity", "Affinity itself.",
                       requires=("wine", "dotnet48", "vcrun2022", "winver"), needs_interaction=True, group=A),
         WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A),
+        SignInCheck("signin", "Canva sign-in",
+                    "Affinity asks for a free Canva account; each prefix is signed in once.",
+                    requires=("affinity",), group=A),
         Vkd3dCheck("vkd3d-proton", "vkd3d-proton", "Affinity's Direct3D 12 drawing, on Vulkan.",
                    requires=("affinity",), group=X),
         LoaderCheck("loader", "Affinity on Linux loader", "Fixes to Affinity's own code, applied as it starts.",

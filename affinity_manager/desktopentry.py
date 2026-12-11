@@ -20,6 +20,9 @@ import subprocess
 from pathlib import Path
 
 MARKER = "X-AffinityManager-Prefix"
+# The affinity:// handler that routes the Canva sign-in (signinroute). It is the
+# manager's, but no prefix's: removing a prefix leaves it.
+SIGNIN_MARKER = "X-AffinityManager-SignIn"
 COMMAND_MARKER = "X-AffinityManager-Command"
 
 
@@ -112,7 +115,8 @@ def build(prefix_name: str, command, *, name=None, comment=None, categories=None
 
 def is_ours(path: Path) -> bool:
     try:
-        return MARKER in path.read_text(errors="replace")
+        text = path.read_text(errors="replace")
+        return MARKER in text or SIGNIN_MARKER in text
     except OSError:
         return False
 

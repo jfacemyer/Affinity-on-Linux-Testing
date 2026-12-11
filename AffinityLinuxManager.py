@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QProcess, QProcessEnvironment, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -5460,6 +5460,11 @@ class ManagerWindow(QMainWindow):
             f"(metadata in {registry.MANAGER_SUBDIR}/)"
         )
         self.reg.load()
+        if defaultentry.router_installed():
+            # The sign-in router reads every prefix's launch command from its
+            # routes: added, renamed, moved and removed prefixes follow here.
+            with contextlib.suppress(OSError):
+                defaultentry.write_routes()
         # The selection survives a refresh. On the first one it is the prefix
         # that was selected when the manager last closed.
         keep = {item.data(0, Qt.ItemDataRole.UserRole) for item in self.tree.selectedItems()}
@@ -5905,7 +5910,10 @@ class ManagerWindow(QMainWindow):
         self._maybe_offer_carry()            # settings go in before Affinity first starts
         box = message_box(self, QMessageBox.Icon.Information, "Affinity is installed",
                           f"{name} is ready. Start and check starts Affinity there and "
-                          "reports what it really uses (GPU, Vulkan, the loader).")
+                          "reports what it really uses (GPU, Vulkan, the loader).\n\n"
+                          "Affinity then asks you to sign in with a free Canva account. "
+                          "Until that is done, the Canva sign-in row in the state panel "
+                          "says Not signed in, and its Sign in button shows how.")
         start = box.addButton("Start and check", QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Close)
         box.exec()
@@ -5916,15 +5924,61 @@ class ManagerWindow(QMainWindow):
     def _default_if_none(self, name):
         """With no Affinity menu entry at all, a prefix that has finished Setup
         becomes the Default without asking -- there is nothing to take it from.
-        An entry somebody else wrote is left for Make Default, which asks."""
+        An entry somebody else wrote is left for Make Default, which asks; the
+        Canva sign-in link is still taken when nothing takes it."""
         entry = self.reg.by_name(name)
-        if entry is None or defaultentry.main_entry().exists():
+        if entry is None:
+            return
+        if defaultentry.main_entry().exists():
+            self._claim_sign_in(name, entry["path"], ask=True)
             return
         try:
             plan = defaultentry.plan(name, entry["path"])
         except FileNotFoundError:
             return                       # Affinity not installed yet
         self._apply_default(plan, quiet=True)
+
+    def _claim_sign_in(self, name, path, ask=False):
+        """Before Affinity starts in a prefix: make sure the Canva sign-in can
+        come back to it (defaultentry.claim_sign_in: the sign-in router, unless
+        somebody else's working handler is there). Noted in the prefix's log.
+
+        With `ask` (an install has just finished), a handler of somebody
+        else's that would take the sign-in away from this prefix is named, and
+        the manager takes it only on the user's say."""
+        try:
+            notes = defaultentry.claim_sign_in(name, path)
+            elsewhere = defaultentry.sign_in_elsewhere() if ask and not notes else None
+            if elsewhere and not defaultentry.sign_in_supported(Path(path).expanduser()):
+                elsewhere = None
+        except (FileNotFoundError, OSError) as exc:
+            if not isinstance(exc, FileNotFoundError):
+                prefixlog.write(name, f"Canva sign-in link not set up: {exc}")
+            return
+        for note in notes:
+            prefixlog.write(name, note)
+        if not elsewhere:
+            return
+        answer = QMessageBox.question(
+            self, "Canva sign-in",
+            f"Signing in to Canva ends with your browser handing the sign-in back to "
+            f"Affinity. Right now it goes to {elsewhere}, which was set up outside the "
+            f"manager, so signing in from {name} would not finish.\n\n"
+            "Let the manager take it? The sign-in then comes back to whichever Affinity "
+            "asked for it, in any prefix the manager lists, even with the manager closed. "
+            "The current setting is kept aside, not deleted.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            prefixlog.write(name, f"Canva sign-in left with {elsewhere}: signing in from "
+                            f"{name} needs Make Default or Sign-in help")
+            return
+        try:
+            notes = defaultentry.take_sign_in(name, path)
+        except OSError as exc:
+            notes = [f"Canva sign-in not taken: {exc}"]
+        for note in notes:
+            prefixlog.write(name, note)
 
     def _maybe_offer_carry(self):
         """Offer a settings copy chosen when a prefix was created, as soon as
@@ -6014,6 +6068,7 @@ class ManagerWindow(QMainWindow):
                 "so this was not done.",
             )
             return
+        self._claim_sign_in(entry["name"], entry["path"])
         try:
             commands_mod.launch_affinity(entry["path"])
         except FileNotFoundError as e:
@@ -6205,6 +6260,40 @@ class ManagerWindow(QMainWindow):
         if not entry:
             return
         SnapshotsDialog(parent or self, entry).exec()
+
+    def sign_in_here(self, entry):
+        """The Canva sign-in row's Sign in…: make sure the sign-in can come
+        back to this prefix, say how it goes, and start Affinity if it is not
+        open. The row turns to Signed in once Wine has saved it."""
+        name, path = entry["name"], Path(entry["path"]).expanduser()
+        self._claim_sign_in(name, path, ask=True)
+        running = bool(probe.running_pids(path))
+        box = message_box(
+            self, QMessageBox.Icon.Information, f"Sign in to Canva: {name}",
+            ("" if running else "Start Affinity first. ")
+            + "In Affinity, choose Sign in with Canva. Your browser opens: sign in there "
+            "(a free Canva account is enough) and allow Affinity. The browser then hands the "
+            "sign-in back to Affinity; if it asks whether to open the link, allow it.\n\n"
+            "The manager does not need to stay open. If Affinity has not signed in a minute "
+            "after the browser is done, use Sign-in help, which takes the link from the "
+            "browser by hand.")
+        start = None if running else box.addButton("Start Affinity",
+                                                   QMessageBox.ButtonRole.AcceptRole)
+        helper = box.addButton("Sign-in help…", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if start is not None and box.clickedButton() is start:
+            self._select_name(name)
+            self.launch_selected()
+        elif box.clickedButton() is helper:
+            SignInDialog(self, entry).exec()
+
+    def changeEvent(self, event):
+        # Back to the front: somebody may have just signed in from Affinity.
+        if event is not None and event.type() == QEvent.Type.ActivationChange \
+                and self.isActiveWindow():
+            self.state_panel.recheck_sign_in()
+        super().changeEvent(event)
 
     def show_sign_in_help(self):
         entry = self.selected_entry()
@@ -6802,6 +6891,7 @@ class ManagerWindow(QMainWindow):
         except FileNotFoundError as exc:
             QMessageBox.warning(self, "Cannot start Affinity", str(exc))
             return
+        self._claim_sign_in(name, path)
 
         def work(progress):
             return startcheck.run(path, command.run)
@@ -6912,8 +7002,17 @@ class ManagerWindow(QMainWindow):
         through the lock and off the UI thread like a fix, and only with
         Affinity closed, since most of them write the registry."""
         entry = self.selected_entry()
-        if not entry or self._appimage_owns(entry, "Change"):
+        if not entry:
             return
+        if key == "signin" and choice in ("signin", "help"):
+            # With Affinity open is the point: no lock, no registry written.
+            if choice == "signin":
+                self.sign_in_here(entry)
+            else:
+                SignInDialog(self, entry).exec()
+            return
+        if key != "signin" and self._appimage_owns(entry, "Change"):
+            return                              # the sign-in is the prefix's, not the AppImage's
         name, path = entry["name"], Path(entry["path"]).expanduser()
         activity = liveness.scan(path)
         if activity.state != liveness.QUIET:

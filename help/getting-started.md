@@ -26,8 +26,10 @@ You can leave them all alone.
 ## Every day
 
 - **Launch** starts Affinity in the selected prefix.
-- **Make Default** decides which prefix the menu's Affinity entry, a
-  double-clicked document and the Canva sign-in use.
+- **Make Default** decides which prefix the menu's Affinity entry and a
+  double-clicked document use. The Canva sign-in does not depend on it: it
+  comes back to whichever Affinity asked for it, even with the manager
+  closed, and starts the Default only when no Affinity is open.
 - The **state panel** under the list shows what is in the selected prefix
   and what needs doing. See [The state panel](state-panel.md).
 - **Commands** lists every way the prefix can be run, and Wine's own tools:
