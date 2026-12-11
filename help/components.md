@@ -90,6 +90,13 @@ Microsoft's WebView2: the Edge browser engine that Windows programs build in to 
 
 Project: [WebView2](https://developer.microsoft.com/microsoft-edge/webview2)
 
+### Canva sign-in
+
+Affinity asks for a free Canva account before it can be used. You sign in once per prefix: the sign-in is kept inside the prefix, so a clone, a backup or a settings copy carries it, and a new prefix starts signed out. Until it is signed in, this row says **Not signed in** in the warning color; its **Sign in** button explains the steps and starts Affinity if needed, and its menu can copy the sign-in from another prefix that has it.
+
+- Signing in opens your browser. When you are done there, the browser hands the sign-in back to whichever Affinity asked for it, through the manager's sign-in handler, which works with the manager closed.
+- If the sign-in never comes back, use **Sign-in help** in the same menu: it takes the link from the browser by hand.
+
 ## Affinity on Linux add-ons
 
 ### vkd3d-proton

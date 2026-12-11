@@ -229,3 +229,14 @@ def test_no_entry_of_its_own_while_it_is_the_default_or_nobody_is(host):
     defaultentry.url_handler().unlink()
     appimage_cli._desktop(host.image, host.P, u)            # taken away by hand
     assert not own(host).exists()
+
+
+def test_the_managers_sign_in_router_is_not_another_install(tmp_path, monkeypatch):
+    from affinity_manager import appimagedefault, defaultentry, desktopentry
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    apps = desktopentry.applications_dir()
+    apps.mkdir(parents=True)
+    defaultentry.url_handler().write_text(
+        "[Desktop Entry]\nExec=python3 -I /m/sign-in/affinity_sign_in.py %u\n"
+        f"{desktopentry.SIGNIN_MARKER}=router\n")
+    assert appimagedefault.holder(tmp_path / "install").kind == appimagedefault.NOBODY

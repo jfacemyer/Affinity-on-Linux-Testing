@@ -21,9 +21,12 @@ is replaced, never deleted.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +39,8 @@ URL_HANDLER = "affinity-url-handler.desktop"
 URL_SCHEME = "x-scheme-handler/affinity"
 DOCUMENT_TYPES = hoststate.DOCUMENT_TYPES
 MENU_LABEL = "Affinity"     # the command label behind each prefix's named entry
+ROUTER = "affinity_sign_in.py"
+ROUTES = "routes.json"
 
 
 def main_entry() -> Path:
@@ -44,6 +49,11 @@ def main_entry() -> Path:
 
 def url_handler() -> Path:
     return desktopentry.applications_dir() / URL_HANDLER
+
+
+def router_dir() -> Path:
+    """The sign-in router, the liveness module it uses, and its routes."""
+    return registry.manager_dir() / "sign-in"
 
 
 def backup_dir() -> Path:
@@ -181,8 +191,10 @@ def plan(name: str, path) -> DefaultPlan:
 
 
 def _set_aside(path: Path, notes: list[str]) -> None:
-    """Move somebody else's copy into the manager's directory, dated."""
-    if not path.is_file() or _marker(path, DEFAULT_MARKER) is not None:
+    """Move somebody else's copy into the manager's directory, dated. Any of
+    the manager's markers makes a file its own."""
+    if not path.is_file() or any(_marker(path, key) is not None for key in
+                                 (DEFAULT_MARKER, desktopentry.MARKER, desktopentry.SIGNIN_MARKER)):
         return
     dest = backup_dir() / f"{path.name}.{time.strftime('%Y%m%d-%H%M%S')}"
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -219,6 +231,173 @@ def xdg_mime_default(entry_name: str, mime: str) -> str | None:
     if result.returncode != 0:
         return f"{mime}: xdg-mime exited {result.returncode}"
     return None
+
+
+# ── the Canva sign-in ────────────────────────────────────────────────────────
+
+def install_router() -> Path:
+    """Copy the sign-in router, and liveness, which it uses, into the
+    manager's directory: the handler must not depend on where the manager
+    runs from (a cache that is pruned, an AppImage that is unmounted). Only
+    what changed is rewritten."""
+    from . import liveness, signinroute
+
+    folder = router_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    for source, name in ((signinroute.__file__, ROUTER), (liveness.__file__, "liveness.py")):
+        data = Path(source).read_bytes()
+        dest = folder / name
+        try:
+            if dest.read_bytes() == data:
+                continue
+        except OSError:
+            pass
+        tmp = dest.with_name(dest.name + ".new")
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+    return folder / ROUTER
+
+
+def is_router(path: Path) -> bool:
+    return _marker(path, desktopentry.SIGNIN_MARKER) is not None
+
+
+def router_installed() -> bool:
+    return (router_dir() / ROUTER).is_file()
+
+
+def write_routes(also: tuple[str, str | Path] | None = None) -> int:
+    """routes.json for the router: each managed prefix's launch command,
+    whether its Wine can take the sign-in, and which is the Default. `also`
+    adds a prefix the registry does not list (an AppImage install making
+    itself the Default). Returns how many prefixes can take the sign-in."""
+    entries = [(e["name"], Path(e["path"]).expanduser()) for e in registry.Registry().entries]
+    if also and all(p != Path(also[1]).expanduser() for _, p in entries):
+        entries.append((also[0], Path(also[1]).expanduser()))
+    routes = []
+    for name, path in entries:
+        try:
+            command, _ = launch_command(path)
+            takes = sign_in_supported(path)
+        except OSError:                     # Affinity not installed there, or gone
+            continue
+        routes.append({"name": name, "path": str(path), "argv": command.argv,
+                       "env": command.env, "sign_in": takes})
+    default_name = current()
+    default = next((r["path"] for r in routes if r["name"] == default_name), None)
+    folder = router_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / (ROUTES + ".new")
+    tmp.write_text(json.dumps({"default": default, "prefixes": routes}, indent=1) + "\n")
+    tmp.replace(folder / ROUTES)
+    return sum(1 for r in routes if r["sign_in"])
+
+
+def _write_url_handler(notes: list[str]) -> None:
+    """The affinity:// handler is the router (signinroute), which sends the
+    link to the Affinity that asked for it. It belongs to no prefix."""
+    router = install_router()
+    python = shutil.which("python3") or sys.executable
+    _set_aside(url_handler(), notes)
+    _write(url_handler(), [
+        "[Desktop Entry]",
+        "Type=Application",
+        "Name=Affinity sign-in",
+        "Comment=Hands the Canva sign-in to the Affinity that asked for it",
+        "Exec=" + " ".join(desktopentry.exec_quote(a) for a in (python, "-I", str(router))) + " %u",
+        f"MimeType={URL_SCHEME};",
+        "NoDisplay=true",
+        "Terminal=false",
+        f"{desktopentry.SIGNIN_MARKER}=router",
+    ])
+
+
+def query_default(mime: str) -> str | None:
+    """The desktop entry the desktop opens a type with: its file name, "" for
+    none, or None when xdg-mime cannot say."""
+    try:
+        result = subprocess.run(["xdg-mime", "query", "default", mime],
+                                capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _entry_file(name: str) -> Path | None:
+    """A desktop entry's file, looked for where the desktop looks."""
+    dirs = [desktopentry.applications_dir()]
+    data_dirs = os.environ.get("XDG_DATA_DIRS", "").strip() or "/usr/local/share:/usr/share"
+    dirs += [Path(d) / "applications" for d in data_dirs.split(":") if d]
+    return next((d / name for d in dirs if (d / name).is_file()), None)
+
+
+def claim_sign_in(name: str, path, query=None) -> list[str]:
+    """Make sure the Canva sign-in can come back to Affinity in this prefix.
+    Called before Affinity starts there; returns notes, empty when nothing
+    changed. Raises FileNotFoundError when Affinity is not installed there.
+
+    The sign-in ends with the browser handing Affinity an affinity:// link.
+    That used to go to the Default prefix only, and a prefix becomes the
+    Default without asking only when there is no Affinity menu entry at all.
+    On iosephus (2026-12-10) the entry came from the older installer, which
+    never registered the link, so signing in in a new prefix went nowhere; and
+    with a Default, signing in anywhere else went to the Default.
+
+    The router takes the link unless somebody else's handler works: when
+    there is none, when its file or its prefix is gone, or when it is one the
+    manager wrote for a single prefix before there was a router. A working
+    handler of somebody else's is left alone: Make Default asks first."""
+    handler = (query or query_default)(URL_SCHEME)
+    if handler is None:
+        return []                           # xdg-mime cannot say: change nothing on a guess
+    file = _entry_file(handler) if handler else None
+    if file is not None and _marker(file, desktopentry.SIGNIN_MARKER) is not None:
+        write_routes()                      # the router already: keep its routes current
+        return []
+    if file is not None and not _managers(file) and _works(file):
+        return []                           # somebody else's, and it works
+    return take_sign_in(name, path)
+
+
+def _managers(file: Path) -> bool:
+    return any(_marker(file, key) is not None for key in
+               (DEFAULT_MARKER, desktopentry.MARKER, desktopentry.SIGNIN_MARKER))
+
+
+def _works(file: Path) -> bool:
+    target = launched_prefix(file)
+    return target is None or Path(target).expanduser().is_dir()
+
+
+def sign_in_elsewhere(query=None) -> str | None:
+    """Who has the Canva sign-in instead of the manager, in words: a working
+    handler somebody else wrote (an older installer, an AppImage on its own).
+    None when the manager has it, nobody has it, or xdg-mime cannot say."""
+    handler = (query or query_default)(URL_SCHEME)
+    file = _entry_file(handler) if handler else None
+    if file is None or _managers(file) or not _works(file):
+        return None
+    target = launched_prefix(file)
+    return f"the Affinity in {target}" if target else f"another program ({handler})"
+
+
+def take_sign_in(name: str, path) -> list[str]:
+    """Make the router the affinity:// handler, whoever had it: claim_sign_in
+    when nobody had it, or on the user's say when somebody else did (their
+    file is kept aside, not deleted). Returns notes, empty when this prefix's
+    Wine cannot take the sign-in."""
+    if not sign_in_supported(Path(path).expanduser()):
+        return []
+    notes: list[str] = []
+    desktopentry.applications_dir().mkdir(parents=True, exist_ok=True)
+    write_routes()
+    _write_url_handler(notes)
+    problem = xdg_mime_default(URL_HANDLER, URL_SCHEME)
+    desktopentry.refresh_menu()
+    notes.append(f"Could not set a default: {problem}" if problem else
+                 f"The Canva sign-in now comes back to whichever Affinity asked for it, "
+                 f"{name} included")
+    return notes
 
 
 def install_document_definitions() -> list[str]:
@@ -263,17 +442,10 @@ def apply(p: DefaultPlan, definitions=None) -> list[str]:
         lines.append("MimeType=" + "".join(f"{t};" for t in DOCUMENT_TYPES))
     _write(main_entry(), lines + markers)
 
+    if p.sign_in or router_installed():
+        write_routes(also=(p.to_name, p.to_path))      # the Default is the fallback
     if p.sign_in:
-        _set_aside(url_handler(), notes)
-        _write(url_handler(), [
-            "[Desktop Entry]",
-            "Type=Application",
-            f"Name=Affinity sign-in handler ({p.to_name})",
-            f"Exec={_exec(command, '%u')}",
-            f"MimeType={URL_SCHEME};",
-            "NoDisplay=true",
-            "Terminal=false",
-        ] + markers)
+        _write_url_handler(notes)
 
     problems = []
     if takes_files:

@@ -1,11 +1,12 @@
 """Sign-in help (decision 18): the manual fallback for the Canva sign-in.
 
 Signing in opens the browser; when it is done there, the browser hands an
-affinity:// link to the Default prefix's handler, which passes it to the
-running Affinity. When that handoff does not arrive (another prefix is the
-Default, a browser that asks first and was told no, a handler that is not
-installed), the link can be pasted here and is handed to this prefix's
-Affinity the same way: its own launch command with the link as argument.
+affinity:// link to the manager's sign-in router (signinroute), which passes
+it to the Affinity that asked for it. When that handoff does not arrive (a
+browser that asks first and was told no, another installer's handler that was
+kept, a prefix the manager does not list), the link can be pasted here and is
+handed to this prefix's Affinity the same way: its own launch command with
+the link as argument.
 
 The link is a short-lived credential: never logged, only its length.
 """

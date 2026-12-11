@@ -56,6 +56,7 @@ from . import (
     installlog,
     opener,
     probe,
+    signincopy,
     ui,
 )
 from .setup import checks
@@ -73,6 +74,10 @@ SYSTEM_COLORS = {"ok": "#2E9D5B", "warn": "#B07800", "bad": "#D0342C", "dim": "#
                  "blue_text": ""}
 NOT_YET = "The manager cannot set this up yet."
 TO_DO = ("◌", "To-do")
+# Rows an install cannot do, only the person at the screen (the Canva
+# sign-in): not counted in an install's progress, and shown as coming after
+# it. They are the prefix's own, so an AppImage install keeps their buttons.
+AFTER_INSTALL = frozenset({"signin"})
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 # The row being worked on keeps its progress here: a fraction, or -1 for
 # work whose length cannot be told (a bar that moves rather than fills).
@@ -497,6 +502,22 @@ class StatePanel(QFrame):
         self._results = results
         self._fill()
 
+    def recheck_sign_in(self) -> None:
+        """Re-read only the Canva sign-in row, when it says Not signed in: the
+        window calls this as it comes back to the front, which is when
+        somebody who has just signed in from Affinity looks. One file read,
+        not the whole check, and nothing while the manager is busy."""
+        if self._prefix is None or self.busy or self.installing() or not self._results:
+            return
+        for i, (comp, st) in enumerate(self._results):
+            if getattr(comp, "key", None) == "signin" and isinstance(st, Status) and st.advice:
+                if not signincopy.signed_in(self._prefix):
+                    return                  # still not: this prefix's file only
+                now = comp.status(Context(prefix=Path(self._prefix), options={}))
+                self._results = [*self._results[:i], (comp, now), *self._results[i + 1:]]
+                self._fill()
+                return
+
     def _links_menu(self, pos) -> None:
         """Right-click on a row: its help section here or online, and the
         project the piece comes from."""
@@ -669,7 +690,8 @@ class StatePanel(QFrame):
 
     def _overall(self) -> tuple[int, int]:
         rows = [(comp, st) for comp, st in self._results or []
-                if isinstance(st, Status) and getattr(comp, "key", None) not in self._install_skip]
+                if isinstance(st, Status) and getattr(comp, "key", None) not in self._install_skip
+                and getattr(comp, "key", None) not in AFTER_INSTALL]
         return sum(1 for _, st in rows if st.state is State.OK), len(rows)
 
     def _row_for(self, key: str | None):
@@ -762,6 +784,8 @@ class StatePanel(QFrame):
                     glyph, word, color_key = "▲", st.advice, "warn"
                 if installing and comp.key == self._current:
                     glyph, word, color_key = SPINNER[0], self._activity[0], "blue"
+                elif installing and comp.key in AFTER_INSTALL and st.state is not State.OK:
+                    glyph, word, color_key = "–", "After install", "dim"
                 elif installing and st.state is not State.OK:
                     # Not missing: not got to yet, or switched off for this install.
                     glyph, word = ("–", "Left out") if comp.key in self._install_skip else TO_DO
@@ -771,7 +795,7 @@ class StatePanel(QFrame):
                     glyph, word, color_key = "●", "In the AppImage", "ok"
                     detail = ("Wine " + (f"{self._appimage.wine} " if self._appimage and self._appimage.wine
                                          else "") + "inside the AppImage, which starts Affinity")
-                elif owned:
+                elif owned and comp.key != "signin":    # the sign-in is the prefix's own
                     # The AppImage supersedes the manager's own idea of each
                     # piece: what is there is what the AppImage brought, and
                     # only an upgrade from a newer AppImage changes it.
@@ -794,7 +818,7 @@ class StatePanel(QFrame):
                     item.setToolTip(col, (f"<p>{html.escape(detail)}</p>" + tip)
                                     if col == 2 and detail else tip)
                 self.tree.addTopLevelItem(item)
-                if installing or owned:
+                if installing or (owned and comp.key not in AFTER_INSTALL):
                     continue                    # no buttons while installing, or for the AppImage's
                 # An optional piece that is not installed has a button, but is
                 # no problem, and Update all leaves it out.

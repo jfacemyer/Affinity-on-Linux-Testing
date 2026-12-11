@@ -41,7 +41,13 @@ the next time Affinity starts.
 
 ## Double-clicked documents do not open, or the Canva sign-in does not come back
 
-- Make the prefix the Default (**Make Default**).
+- Documents open in the Default: make the prefix the Default (**Make
+  Default**).
+- The sign-in comes back to whichever Affinity asked for it, in any prefix
+  the manager lists, once the manager's sign-in handler has it. When another
+  installer had set up its own, the manager asks after an install whether to
+  take it over; **Make Default** takes it too. What the handler did is in
+  `sign-in/sign-in.log` in the manager's directory.
 - Check the **Launcher** and **WinRT metadata** rows; repair either if it
   needs it.
 - For the sign-in, **Sign-in help…** under Selected prefix is the manual

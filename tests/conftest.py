@@ -28,6 +28,16 @@ def no_document_definitions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_sign_in_handler(monkeypatch):
+    """Starting or installing a prefix takes the affinity:// link when no
+    handler works, which would write the real ~/.local/share. xdg-mime is
+    made unable to say, which changes nothing; the tests about it pass their
+    own query."""
+    from affinity_manager import defaultentry
+    monkeypatch.setattr(defaultentry, "query_default", lambda mime: None)
+
+
+@pytest.fixture(autouse=True)
 def no_real_store_cache_or_network(tmp_path, monkeypatch):
     """No test may reach the real base folder (its shared Wine store), the
     real download cache, or the network. A test once ran Update all on a bare
