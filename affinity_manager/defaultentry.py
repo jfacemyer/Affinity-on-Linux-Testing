@@ -258,6 +258,28 @@ def install_router() -> Path:
     return folder / ROUTER
 
 
+def keep_router() -> bool:
+    """When the manager's affinity:// entry is the router's, the router itself
+    there, current, and with current routes. The entry outlives the router:
+    with ~/.AffinityLinuxManager/Manager gone, the desktop runs python3 on a
+    file that is not there, it exits without a word, and Affinity waits on its
+    sign-in window for nothing. True when the entry is the router's."""
+    entry = url_handler()
+    if not (entry.is_file() and is_router(entry)):
+        return False
+    install_router()
+    write_routes()
+    lines = _router_entry()
+    try:
+        current = entry.read_text().splitlines()
+    except OSError:
+        current = []
+    if current != lines:                    # an entry from an older manager
+        _write(entry, lines)
+        desktopentry.refresh_menu()
+    return True
+
+
 def is_router(path: Path) -> bool:
     return _marker(path, desktopentry.SIGNIN_MARKER) is not None
 
@@ -310,23 +332,41 @@ def _unlisted_default(entries: list[tuple[str, Path]]) -> tuple[str, str] | None
     return (str(route.get("name") or path), str(path))
 
 
-def _write_url_handler(notes: list[str]) -> None:
-    """The affinity:// handler is the router (signinroute), which sends the
-    link to the Affinity that asked for it. It belongs to no prefix."""
-    router = install_router()
+# The handler's command: the router, when it and python3 are there; else a
+# notification. The entry outlives the router (the manager's directory
+# deleted, python3 removed or moved), and the desktop would otherwise run a
+# file that is not there, fail without a word, and leave Affinity waiting on
+# its sign-in window. $0 is the router, $1 python3, $2 the link.
+ROUTER_FALLBACK = (
+    'if [ -f "$0" ] && [ -x "$1" ]; then exec "$1" -I "$0" "$2"; fi; '
+    'exec notify-send --app-name="Affinity on Linux Manager" "Affinity sign-in" '
+    '"The Affinity on Linux Manager\'s sign-in handler is missing, so this sign-in '
+    'cannot reach Affinity. Open the manager once to put it back, then sign in again '
+    'in Affinity."')
+
+
+def _router_entry() -> list[str]:
     python = shutil.which("python3") or sys.executable
-    _set_aside(url_handler(), notes)
-    _write(url_handler(), [
+    argv = ("/bin/sh", "-c", ROUTER_FALLBACK, str(router_dir() / ROUTER), python)
+    return [
         "[Desktop Entry]",
         "Type=Application",
         "Name=Affinity sign-in",
         "Comment=Hands the Canva sign-in to the Affinity that asked for it",
-        "Exec=" + " ".join(desktopentry.exec_quote(a) for a in (python, "-I", str(router))) + " %u",
+        "Exec=" + " ".join(desktopentry.exec_quote(a) for a in argv) + " %u",
         f"MimeType={URL_SCHEME};",
         "NoDisplay=true",
         "Terminal=false",
         f"{desktopentry.SIGNIN_MARKER}=router",
-    ])
+    ]
+
+
+def _write_url_handler(notes: list[str]) -> None:
+    """The affinity:// handler is the router (signinroute), which sends the
+    link to the Affinity that asked for it. It belongs to no prefix."""
+    install_router()
+    _set_aside(url_handler(), notes)
+    _write(url_handler(), _router_entry())
 
 
 def query_default(mime: str) -> str | None:
@@ -369,7 +409,8 @@ def claim_sign_in(name: str, path, query=None) -> list[str]:
         return []                           # xdg-mime cannot say: change nothing on a guess
     file = _entry_file(handler) if handler else None
     if file is not None and _marker(file, desktopentry.SIGNIN_MARKER) is not None:
-        write_routes()                      # the router already: keep its routes current
+        install_router()                    # the router already: put it back if it is gone,
+        write_routes()                      # bring it up to date, and its routes too
         return []
     if file is not None and not _managers(file) and _works(file):
         return []                           # somebody else's, and it works

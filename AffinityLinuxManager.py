@@ -5473,11 +5473,11 @@ class ManagerWindow(QMainWindow):
             f"(metadata in {registry.MANAGER_SUBDIR}/)"
         )
         self.reg.load()
-        if defaultentry.router_installed():
-            # The sign-in router reads every prefix's launch command from its
-            # routes: added, renamed, moved and removed prefixes follow here.
-            with contextlib.suppress(OSError):
-                defaultentry.write_routes()
+        # The sign-in router reads every prefix's launch command from its
+        # routes: added, renamed, moved and removed prefixes follow here. And a
+        # router that is gone, or older than this manager's, is put back.
+        with contextlib.suppress(OSError):
+            defaultentry.keep_router()
         # The selection survives a refresh. On the first one it is the prefix
         # that was selected when the manager last closed.
         keep = {item.data(0, Qt.ItemDataRole.UserRole) for item in self.tree.selectedItems()}
